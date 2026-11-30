@@ -77,3 +77,12 @@ def test_missing_receipt_is_reported_and_late_confirmation_recovers():
   receipt = (1_521_000_000, [(sent[0], sent[1], 128)])
   cs, messages = step(ci, shell, control, 1_540_000_000, receipt)
   assert not cs.steerFaultTemporary and len(messages) == 1
+
+
+def test_receipt_that_never_arrives_is_released_and_reuses_the_counter():
+  ci, shell, control, sent = first()
+  cs, messages = step(ci, shell, control, 1_640_000_000)
+  assert cs.steerFaultTemporary and not messages and ci.CC.bolt_steering_pending is not None
+  cs, messages = step(ci, shell, control, 1_700_000_000)
+  assert len(messages) == 1 and messages[0][1][0] & 0x30 == sent[1][0] & 0x30
+  assert not cs.steerFaultTemporary
