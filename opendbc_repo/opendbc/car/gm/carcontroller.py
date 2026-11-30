@@ -1,5 +1,5 @@
 from opendbc.car.gm.one_pedal import VoltOnePedal
-from opendbc.car.gm.steering_authority import EPS_STATUS_TIMEOUT_NS
+from opendbc.car.gm.steering_authority import EPS_STATUS_TIMEOUT_NS, STEERING_COMMAND_TIMEOUT_NS
 from opendbc.car.gm.values import gm_control_word, is_volt_one_pedal, camera_acc_pedal_profile, volt_cc_pedal_profile
 from opendbc.car.gm.longitudinal import volt_sng_release
 from opendbc.car.gm.auto_hold import AutoHold, config_for as auto_hold_config_for, hold_brake as estimate_hold_brake
@@ -51,6 +51,8 @@ CAMERA_CANCEL_DELAY_FRAMES = 10
 # Enforce a minimum interval between steering messages to avoid a fault
 MIN_STEER_MSG_INTERVAL_MS = 15
 PEDAL_SENSOR_TIMEOUT_NS = 100_000_000
+# A Bolt steering command whose receipt never arrives is released after this long (receipt p95 is ~100 ms).
+BOLT_STEERING_RECEIPT_EXPIRY_NS = 250_000_000
 STOCK_ACC_STATUS_TIMEOUT_NS = 300_000_000  # Three 10 Hz status periods.
 CC_GATEWAY_CRUISE_TIMEOUT_NS = 300_000_000
 CC_GATEWAY_BUTTON_TIMEOUT_NS = 100_000_000
@@ -320,6 +322,7 @@ class CarController(CarControllerBase):
 
     self.lka_steering_cmd_counter = 0
     self.bolt_steering_pending: tuple[int, int] | None = None
+    self.bolt_steering_receipt_late = False
     self.bolt_pedal_recovery = is_bolt_pedal_profile(CP)
     self.bolt_pedal_last_command = None
     self.bolt_pedal_rejection_ns = None
@@ -676,7 +679,14 @@ class CarController(CarControllerBase):
       if CS.loopback_lka_steering_cmd_ts_nanos == 0 or out_of_sync:
         steer_step = self.params.STEER_STEP
 
-    if not self.bolt_steering_ack_counter:
+    if self.bolt_steering_ack_counter:
+      pending = self.bolt_steering_pending
+      age_ns = now_nanos - pending[1] if pending is not None else 0
+      if age_ns > BOLT_STEERING_RECEIPT_EXPIRY_NS:
+        # No receipt: release the wait and resend on the unchanged counter, as upstream does.
+        self.bolt_steering_pending = None
+      self.bolt_steering_receipt_late = self.bolt_steering_pending is not None and age_ns > STEERING_COMMAND_TIMEOUT_NS
+    else:
       self.lka_steering_cmd_counter += 1 if CS.loopback_lka_steering_cmd_updated else 0
 
     # Avoid GM EPS faults when transmitting messages too close together: skip this transmit if we
