@@ -685,7 +685,7 @@ class CarController(CarControllerBase):
       if age_ns > BOLT_STEERING_RECEIPT_EXPIRY_NS:
         # No receipt: release the wait and resend on the unchanged counter, as upstream does.
         self.bolt_steering_pending = None
-      self.bolt_steering_receipt_late = self.bolt_steering_pending is not None and age_ns > STEERING_COMMAND_TIMEOUT_NS
+      self.bolt_steering_receipt_late = self.bolt_steering_pending is not None and age_ns >= STEERING_COMMAND_TIMEOUT_NS
     else:
       self.lka_steering_cmd_counter += 1 if CS.loopback_lka_steering_cmd_updated else 0
 
