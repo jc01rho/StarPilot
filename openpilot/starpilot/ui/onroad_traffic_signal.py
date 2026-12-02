@@ -2,7 +2,7 @@
 
 import time
 
-import pyray as rl
+from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.selfdrive.navi_camera import traffic_signal_display
 from openpilot.starpilot.ui.presentation import FontRole
