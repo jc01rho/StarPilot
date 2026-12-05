@@ -353,7 +353,8 @@ export function offroadView(report) {
   const partial = details['Drive analysis is partial'] === true
   const partialSegments = details['Partial drive segments']
   if (partial && (!Array.isArray(partialSegments) || partialSegments.length !== 2 || !partialSegments.every(stamp) ||
-      partialSegments[0] < 1 || partialSegments[0] >= partialSegments[1] || partialSegments[1] > 180)) return null
+      partialSegments[0] < 1 || partialSegments[0] > partialSegments[1] || partialSegments[1] > 2048 ||
+      (partialSegments[1] > 180 && partialSegments[0] > 32))) return null
   const latestRecording = details['Latest completed recording reviewed'], earlierSource = details['Findings retained from earlier drive']
   const earlierDrive = latestRecording !== undefined || earlierSource !== undefined
   if (earlierDrive && (!text(latestRecording, 180) || !latestRecording || latestRecording === details['Completed drive analyzed'] ||
@@ -399,6 +400,7 @@ export function recordedSteeringView(value) {
       value.points[0][0] !== value.source_start_ns || value.points.at(-1)[0] !== value.source_end_ns) return null
   return { errorRms: value.error_rms, samples: value.samples, windows: value.windows, route: value.route,
     segment: value.segment, units: value.domain === 'lateral_acceleration' ? 'm/s²' : 'degrees',
+    followedRepeatedRequest: value.domain === 'lateral_acceleration' && value.observation === 'followed_repeated_steering_request',
     points: value.points.map(([ns, desired, actual]) => ({ at: (ns - value.source_start_ns) / 1e6, desired, actual })) }
 }
 
@@ -416,9 +418,14 @@ export function parkedAnalysisProgress(report) {
   const counted = Array.isArray(value) && value.length === 3 && Object.hasOwn(labels, value[0]) && Number.isSafeInteger(done) && Number.isSafeInteger(total) && done >= 0 && total > 0 && done <= total && total <= 180
   const steps = { preparing: 'Starting the parked analyzer.', reading: 'Reading the recording sections.',
     verifying: 'Checking that the recording is unchanged.', checking: 'Checking the suggested changes.' }
+  const detail = counted && phase === 'reading' ? `${done} of ${total} sections read in this recording` : steps[phase]
+  const queue = current.details?.['Parked recording queue']
+  const [position, recordings] = Array.isArray(queue) && queue.length === 2 ? queue : []
+  const queued = Number.isSafeInteger(position) && Number.isSafeInteger(recordings) && position >= 0 && position <= recordings && recordings > 0 && recordings <= 8
+  const recording = queued && position === 0 ? 'Rechecking with evidence from other drives. ' :
+    queued && recordings > 1 ? `Recording ${position} of ${recordings}. ` : ''
   return { phase, label: labels[phase], completed: counted ? done : null, total: counted ? total : null,
-    percent: counted && phase === 'reading' && done < total ? done / total * 100 : null,
-    detail: counted && phase === 'reading' ? `${done} of ${total} sections read in this recording` : steps[phase] }
+    percent: counted && phase === 'reading' && done < total ? done / total * 100 : null, detail: recording + detail }
 }
 
 export function tunerStatus(report, live = false, choiceLive = false, error = "", reportFresh = live) {
@@ -433,8 +440,11 @@ export function tunerStatus(report, live = false, choiceLive = false, error = ""
     return { key: 'waiting-parked', tone: 'muted', title: 'Waiting to analyze your drive', description: learningReason(current.reason) }
   const route = reportFresh && (!preference || preference.parked) ? offroadView(report) : null
   if (route) {
-    if (route.partial)
-      return { key: 'partial', tone: 'warning', title: 'Part of your drive reviewed', description: learningReason(route.reason) }
+    if (route.partial) {
+      const allSections = route.partialSegments[0] === route.partialSegments[1]
+      const title = allSections ? 'Drive reviewed, ending missing' : 'Part of your drive reviewed'
+      return { key: 'partial', tone: 'warning', title, description: learningReason(route.reason) }
+    }
     if (route.configurationState === 'ready_for_next_drive')
       return { key: 'next-drive', tone: 'ready', title: 'Tune saved for the next drive', description: learningReason(
         ['trial_started_waiting_for_comparable_drive', 'trial_measurement_inconclusive'].includes(route.reason)
