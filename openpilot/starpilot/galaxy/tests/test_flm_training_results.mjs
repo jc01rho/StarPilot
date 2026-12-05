@@ -73,6 +73,20 @@ assert.equal(offroadView(completed).evidenceDrives, null, 'Older reports must no
 assert.equal(tunerStatus(completed, true, true).title, 'Completed drive analyzed', 'Parked status must not mask completed analysis')
 assert.match(tunerStatus(completed, true, true).description, /left your tune unchanged/)
 assert.equal(completed.current.application.applied, false)
+const oscillation = structuredClone(completed)
+const observedPoints = Array.from({ length: 61 }, (_, i) => [1e9 + i * 2e8, .08 * Math.sin(i / 4), .08 * Math.sin((i - 2) / 4)])
+const oscillationResponse = {
+  version: 1, domain: 'lateral_acceleration', samples: 1200, windows: 6, error_rms: .02, route: 'declared-drive', segment: 18,
+  source_start_ns: observedPoints[0][0], source_end_ns: observedPoints.at(-1)[0], points: observedPoints,
+  sampling: 'input_ordered_original_endpoints_no_interpolation', observation: 'followed_repeated_steering_request',
+}
+oscillation.current.details['Recorded steering response'] = oscillationResponse
+assert(validTrainingResults(oscillation))
+assert.equal(offroadView(oscillation).observed.followedRepeatedRequest, true)
+assert.equal(offroadView(oscillation).observed.points.at(-1).at, 12000)
+assert.equal(offroadView(oscillation).saved, false)
+delete oscillationResponse.observation
+assert.equal(offroadView(oscillation).observed.followedRepeatedRequest, false)
 const ignitionWait = { ...report(), preference: { version: 1, valid: true, enabled: true, parked: true,
   vehicle: 'TOYOTA_RAV4_PRIME', controller: 'torque' } }
 ignitionWait.current.reason = 'waiting_for_ignition_off'
@@ -171,8 +185,14 @@ Object.assign(partial.current.details, {
 assert(validTrainingResults(partial))
 assert.equal(offroadView(partial).partial, true)
 assert.deepEqual(offroadView(partial).partialSegments, [9, 10])
+for (const sections of [[32, 205], [26, 26]]) {
+  const recovered = structuredClone(partial)
+  recovered.current.details['Partial drive segments'] = sections
+  assert.deepEqual(offroadView(recovered).partialSegments, sections)
+}
+
 assert.equal(tunerStatus(partial, true, true).key, 'partial')
-for (const coverage of [[0, 10], [10, 10], [11, 10], [9, 181], [9.5, 10], [true, 10]]) {
+for (const coverage of [[0, 10], [11, 10], [9, 2049], [33, 205], [9.5, 10], [true, 10]]) {
   const bad = structuredClone(partial); bad.current.details['Partial drive segments'] = coverage
   assert.equal(offroadView(bad), null, 'Partial coverage cannot imply a complete drive or invent section counts')
 }
@@ -237,6 +257,15 @@ for (const [phase, percent, detail] of [
   assert.equal(parkedAnalysisProgress(scan).percent, percent)
   assert.equal(parkedAnalysisProgress(scan).detail, detail)
 }
+scan.current.details['Parked analysis progress'] = ['reading', 6, 43]
+scan.current.details['Parked recording queue'] = [2, 4]
+assert(validTrainingResults(scan))
+assert.equal(parkedAnalysisProgress(scan).detail, 'Recording 2 of 4. 6 of 43 sections read in this recording')
+scan.current.details['Parked recording queue'] = [0, 4]
+assert.match(parkedAnalysisProgress(scan).detail, /^Rechecking with evidence from other drives/)
+scan.current.details['Parked recording queue'] = [8, 4]
+assert.equal(parkedAnalysisProgress(scan).detail, '6 of 43 sections read in this recording')
+delete scan.current.details['Parked recording queue']
 scan.current.details['Parked analysis progress'] = ['reading', 3, 3]
 assert.equal(parkedAnalysisProgress(scan).percent, null)
 scan.current.reason = 'verifying_recorded_drive'

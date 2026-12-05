@@ -67,7 +67,7 @@ class AlertRenderer:
     if event_name == 'ndaCameraWarn':
       # Already final: a limit in kph, an icon and a distance in m. Template matching would turn its h and m into hours and minutes.
       alert = replace(alert, text1=DisplayText(text1), text2=DisplayText(text2))
-    else:
+    elif text1 or text2:
       alert = replace(alert, text1=DisplayText(tr(text1)), text2=DisplayText(tr(text2)))
     if self.fonts.profile == Profile.COMPACT:
       lane_event = event_name in ('preLaneChangeLeft', 'preLaneChangeRight', 'laneChangeBlocked', 'laneChange',
