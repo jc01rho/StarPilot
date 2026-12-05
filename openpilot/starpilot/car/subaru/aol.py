@@ -1,13 +1,23 @@
 """Subaru physical cruise intent with independent lateral authority."""
 from opendbc.car import structs
 from opendbc.car.subaru.stock_aol import IMPREZA_MAIN_AOL, qualified, temporary_restriction
-from opendbc.car.subaru.values import CAR
+from opendbc.car.subaru.values import CAR, EARLY_GLOBAL_TORQUE_CARS, FROGGER_ANGLE_SIBLINGS, SubaruSafetyFlags
 from openpilot.starpilot.aol.intent import AolCardIntent
 from openpilot.starpilot.aol.policy import AolVehiclePolicy
 
 
+def known_paddle_pause(cp, state, samples=()):
+  gears = structs.CarState.GearShifter
+  if cp.carFingerprint != CAR.SUBARU_IMPREZA_2020:
+    return False
+  states = [state, *(sample for sample, _ in samples)]
+  return (all(valid for _, valid in samples) and any(sample.gearShifter == gears.manumatic for sample in states) and
+          all(sample.canValid and not sample.canTimeout and sample.gearShifter in (gears.drive, gears.manumatic)
+              for sample in states) and qualified(cp, marked_only=True))
+
+
 def _drive_gear(cp, state):
-  if cp is not None and cp.carFingerprint == CAR.SUBARU_LEGACY_2025:
+  if cp is not None and cp.carFingerprint in FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025}:
     return state.gearShifter in (structs.CarState.GearShifter.drive, structs.CarState.GearShifter.manumatic)
   return state.gearShifter == structs.CarState.GearShifter.drive
 
@@ -27,6 +37,10 @@ class SubaruStockCardIntent(AolCardIntent):
     self._pending_main_restriction_ns = 0
     self._deferred_park_main = False
     self.main_arm_ns = 0
+
+  def output(self, CS):
+    allowed, pause_lateral, pause_longitudinal = super().output(CS)
+    return allowed and (self.allow_manumatic or CS.gearShifter != structs.CarState.GearShifter.manumatic), pause_lateral, pause_longitudinal
 
   def observe_startup_readiness(self, sm, CS, *, now_ns, **kwargs):
     if self.main_arm:
@@ -100,7 +114,8 @@ def policy_for(cp):
 
 def native_profile_supported(model, param):
   return model == int(structs.CarParams.SafetyModel.subaru) and param in (
-    0, 1, 8, 16, 17, 145, 177, 209, 401, 465, 512, 520, 1169, 1425, 2225, 4096, 4104, 4608, 4616)
+    0, 1, 8, 16, 17, 145, 177, 209, 401, 465, 512, 520, 1169, 1425, 2225, 4096, 4104, 4608, 4616,
+    SubaruSafetyFlags.EARLY_GLOBAL_TORQUE, SubaruSafetyFlags.EARLY_GLOBAL_TORQUE | 8, 1041, 2065, 3089)
 
 
 def native_accepts_cp(cp, model, param):
@@ -122,15 +137,16 @@ def ordinary_axis_request_allowed(cp, state):
 
 def create_intent(cp, settings):
   main_arm = (cp.carFingerprint in (CAR.SUBARU_CROSSTREK_2025, CAR.SUBARU_IMPREZA_2025) or
-              (cp.carFingerprint in (CAR.SUBARU_IMPREZA_2020, CAR.SUBARU_LEGACY_2025, CAR.SUBARU_OUTBACK_2023) and qualified(cp)))
+              (cp.carFingerprint in EARLY_GLOBAL_TORQUE_CARS | {CAR.SUBARU_IMPREZA_2020, CAR.SUBARU_LEGACY_2025, CAR.SUBARU_OUTBACK_2023} and qualified(cp)))
   return SubaruStockCardIntent(settings, main_arm=main_arm,
-                               allow_manumatic=(cp.carFingerprint == CAR.SUBARU_LEGACY_2025))
+                               allow_manumatic=(cp.carFingerprint in FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025}))
 
 
 def sng_standstill_lateral_inhibit(cp, state, *, initial_wait: bool = False):
-  # All stock Subaru native profiles require movement (and Legacy 2025 waits for !brake_pressed before initial grant).
+  # All stock Subaru native profiles require movement (and Legacy/siblings wait for !brake_pressed before initial grant).
   # Withdraw the request before its expected denial, preserving ordinary stock ACC without granting either axis.
-  legacy_brake_wait = bool(cp.carFingerprint == CAR.SUBARU_LEGACY_2025 and initial_wait and state.brakePressed)
+  legacy_brake_wait = bool(cp.carFingerprint in FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025} and
+                           initial_wait and state.brakePressed)
   return bool(qualified(cp, marked_only=True) and (state.standstill or legacy_brake_wait))
 
 
@@ -149,7 +165,8 @@ def retain_braked_main_intent(feedback, sm, cp, state, axis, now_ns, *, arm_ns, 
   from openpilot.starpilot.aol.transport_pause import _configured_transport_native
   pending = feedback.subaru_braked_main
   epoch = int(axis.intentIntegrityEpoch)
-  if (cp.carFingerprint not in (CAR.SUBARU_IMPREZA_2020, CAR.SUBARU_IMPREZA_2025, CAR.SUBARU_LEGACY_2025) or not qualified(cp, marked_only=True) or
+  if (cp.carFingerprint not in FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_IMPREZA_2020, CAR.SUBARU_LEGACY_2025} or
+      not qualified(cp, marked_only=True) or
       feedback.failed or feedback.paused or feedback.pending_event or arm_ns <= feedback.subaru_lateral_grant_ns or
       not producer or axis.intentProducerSessionId != producer or
       not 0 < arm_ns <= axis.sourceCarStateMonoTime <= now_ns or
@@ -192,7 +209,8 @@ def retain_stopped_intent(feedback, sm, cp, state, axis, now_ns, *, latched, pro
   from openpilot.starpilot.aol.transport_pause import _healthy_transport_native, cp_identity
 
   previous = feedback.signature
-  if (cp.carFingerprint not in (CAR.SUBARU_IMPREZA_2020, CAR.SUBARU_LEGACY_2025) or not qualified(cp, marked_only=True) or
+  if (cp.carFingerprint not in FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_IMPREZA_2020, CAR.SUBARU_LEGACY_2025} or
+      not qualified(cp, marked_only=True) or
       not latched or not feedback.ever_lateral_active or feedback.failed or feedback.paused or
       feedback.pending_event or feedback.retention_started_ns or feedback.source_retention_started_ns or
       not feedback.session or cp_identity(cp) != feedback.cp or previous is None or signature != previous or
@@ -226,14 +244,14 @@ def retain_stopped_intent(feedback, sm, cp, state, axis, now_ns, *, latched, pro
 
 
 def sync_legacy_card_lateral(card, cs, cc) -> None:
-  if (card.CP.carFingerprint == CAR.SUBARU_LEGACY_2025 and cs.cruiseState.available and
+  if (card.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025} and cs.cruiseState.available and
       getattr(card.CI.CS, "_lkas_mode_settle_frames", 0) == 0):
     card.CI.CS.lateral_off = not bool(cc.hudControl.lanesVisible)
 
 
 def sync_legacy_card_aol(card) -> None:
   cs = getattr(getattr(card, "CI", None), "CS", None)
-  if cs is not None and getattr(getattr(cs, "CP", None), "carFingerprint", None) == CAR.SUBARU_LEGACY_2025:
+  if cs is not None and getattr(getattr(cs, "CP", None), "carFingerprint", None) in FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025}:
     intent = getattr(card, "aol_card_intent", None)
     settings = getattr(intent, "settings", None)
     cs.aol_enabled = bool(settings.enabled) if settings is not None else bool(card.params.get_bool("AlwaysOnLateral"))
