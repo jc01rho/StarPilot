@@ -2,7 +2,9 @@ name: PR Discord reminder
 
 # Only trusted workflow code runs. Never check out or execute PR contents here.
 on:
-  pull_request_target:
+  # Switched from pull_request_target, which public repositories block by default since
+  # 2026-12-02. The pull request body is read as data only.
+  pull_request:
     types: [opened]
   push:
     branches: [stable, testing]
@@ -93,7 +95,7 @@ jobs:
               print("Self-tests passed: fork PR, rerun deduplication, pagination, spoofed marker, event guards, invalid input")
 
           self_test()
-          if os.environ["GITHUB_EVENT_NAME"] == "pull_request_target":
+          if os.environ["GITHUB_EVENT_NAME"] == "pull_request":
               with open(os.environ["GITHUB_EVENT_PATH"]) as stream:
                   event = json.load(stream)
               def request(method, path, body=None):
