@@ -17,6 +17,7 @@ from openpilot.selfdrive.car import card, cruise
 from openpilot.selfdrive.controls.plannerd import queue_cruise_event
 from openpilot.starpilot.speed_limits.acceptance import CONFIRMATION_NS, AcceptedLimit, Candidate, IdentityKind, ObservationIdentity
 from openpilot.starpilot.speed_limits import physical_actions
+from openpilot.starpilot.speed_limits.navi_dashboard import NaviDashboardSource
 from openpilot.starpilot.speed_limits.planner_host import action_from_message
 from openpilot.starpilot.speed_limits.runtime import Action, CruiseEvent, Runtime
 from openpilot.starpilot.speed_limits.runtime_settings import parse
@@ -229,6 +230,36 @@ def test_new_dashboard_packet_in_same_episode_matches_set_over_saved_history():
   evidence.observedMonoTime, evidence.validUntilMonoTime = newer.observed_ns, newer.valid_until_ns
   adopted = runtime.step(sm, cp, now_ns=event.observed_ns, cruise_event=event).message.slcState
   assert adopted.actionStatus == 'adopt' and adopted.acceptedSpeedLimit == pytest.approx(45 * CV.MPH_TO_MS)
+
+
+@pytest.mark.parametrize(('oem_speed', 'expected_speed'), [(30.0, 15.0), (12.0, 12.0)])
+def test_engagement_uses_lower_live_navigation_or_oem_limit(oem_speed, expected_speed):
+  navi = messaging.new_message('naviData').naviData
+  navi.active, navi.camType, navi.camLimitSpeed, navi.camLimitSpeedLeftDist = 1, 1, 54, 400
+  navi_sm = replay_fixture.ReplaySM({'naviData': navi}, START)
+  navi_sm.recv_frame = {'naviData': 1}
+  navi_source = NaviDashboardSource()
+  navi_source.update(navi_sm, 20.0)
+  oem = Tracker()
+  oem.update(START - 10_000_000, Status.VALID, oem_speed, valid_until_ns=START + 1_000_000_000)
+  selected = navi_source.merge(oem.observation, START)
+  assert selected is not None and selected.speed_mps == pytest.approx(expected_speed)
+
+  previous_runtime, sm, cp = drive(metric=True, limit=54., offset=0., confirmation=True)
+  dashboard = sm['slcDashboardObservation']
+  dashboard.speedMps, dashboard.episode = selected.speed_mps, selected.episode
+  dashboard.observedMonoTime, dashboard.validUntilMonoTime = selected.observed_ns, selected.valid_until_ns
+  runtime = Runtime(previous_runtime.settings, is_metric=True)
+  sm.data['slcState'] = runtime.step(sm, cp, now_ns=START).message.slcState
+  sm['carState'].vEgo = 20.0
+  instance = owner(sm, cp, metric=True, resume=False)
+  instance.CI.CS.dashboard_limit = oem
+  instance.navi_dashboard = navi_source
+
+  engage(instance)
+
+  assert instance.v_cruise_helper.v_cruise_kph == pytest.approx(cruise.slc_target_kph(expected_speed, True))
+  assert instance.slc_receipts[-1][0] == 'engagementAdopt'
 
 
 @pytest.mark.parametrize('confirmation', [False, True])

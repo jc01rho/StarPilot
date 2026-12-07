@@ -855,7 +855,7 @@ class Car:
           long_requested = axis is not None and axis.nativeAcknowledged and axis.desiredLongitudinal
         if long_requested:
           target, initial = slc_physical.engagement_target(
-            self.sm, evidence.observation if evidence is not None else dashboard_observation(self, now_ns),
+            self.sm, dashboard_observation(self, now_ns),
             self.slc_producer_session, now_ns, after_ns=getattr(self, 'slc_source_floor_ns', 0), current_only=rule)
       adopted = self.v_cruise_helper.initialize_v_cruise(
         self.CS_prev, self.experimental_mode, resume=self.vehicle_startup.consume_cruise_resume(), initial_speed=self.initial_cruise_speed,

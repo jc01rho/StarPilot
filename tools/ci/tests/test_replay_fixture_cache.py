@@ -1,6 +1,9 @@
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+from openpilot.cereal import log
+from openpilot.starpilot.schema_cache import inspect_cache
 from tools.ci import replay_fixture_cache as fixture_cache
 
 
@@ -52,4 +55,47 @@ class TestReplayFixtureCache(unittest.TestCase):
       with self.assertRaisesRegex(ValueError, 'reference digest mismatch'):
         fixture_cache.verified_fixture_params(segment, b'input')
       writer.assert_not_called()
+
+  def test_b10_current_schema_produces_a_verified_car_params_cache(self):
+    init = log.Event.new_message()
+    init.init('initData')
+    init.initData.gitCommit = fixture_cache.B10_SOURCE_COMMIT
+    init.initData.dirty = False
+    event = log.Event.new_message()
+    event.init('carParams')
+    event.carParams.carFingerprint = 'LEAPMOTOR_B10'
+    event.carParams.fingerprintSource = 'fw'
+    event.carParams.openpilotLongitudinalControl = True
+    event.carParams.init('safetyConfigs', 1)
+    event.carParams.safetyConfigs[0].safetyModel = 'leapmotor'
+    event.carParams.safetyConfigs[0].safetyParam = 1
+    raw = init.to_bytes() + event.to_bytes()
+    with patch.object(fixture_cache, 'B10_INPUT_BYTES', len(raw)), \
+         patch.object(fixture_cache, 'B10_INPUT_SHA256', fixture_cache._digest(raw)):
+      cache = fixture_cache.verified_b10_params(raw)['CarParamsCache']
+    inspected = inspect_cache('CarParamsCache', cache)
+    self.assertEqual(inspected.status, 'valid')
+    assert inspected.payload is not None
+    with fixture_cache.car.CarParams.from_bytes(inspected.payload) as params:
+      self.assertEqual(params.carFingerprint, 'LEAPMOTOR_B10')
+      self.assertTrue(params.openpilotLongitudinalControl)
+
+  def test_b10_changed_recording_is_rejected(self):
+    with self.assertRaisesRegex(ValueError, 'Leapmotor replay input changed'):
+      fixture_cache.verified_b10_params(b'changed')
+
+  def test_b10_changed_schemas_are_rejected(self):
+    raw = b'input'
+    root = Path(fixture_cache.__file__).resolve().parents[2]
+    original_read = Path.read_bytes
+    for name in ('opendbc_repo/opendbc/car/car.capnp', 'openpilot/cereal/log.capnp'):
+      with self.subTest(schema=name):
+        def changed_read(path, expected_path=root / name):
+          data = original_read(path)
+          return data + b'\n# changed\n' if path == expected_path else data
+        with patch.object(fixture_cache, 'B10_INPUT_BYTES', len(raw)), \
+             patch.object(fixture_cache, 'B10_INPUT_SHA256', fixture_cache._digest(raw)), \
+             patch.object(Path, 'read_bytes', changed_read):
+          with self.assertRaisesRegex(ValueError, 'Leapmotor replay schema changed'):
+            fixture_cache.verified_b10_params(raw)
 
