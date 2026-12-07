@@ -12,7 +12,7 @@ on:
       - testingupstreamsync
       - dev
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
   workflow_call:
     inputs:
