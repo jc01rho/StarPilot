@@ -17,11 +17,12 @@ def profile(ssid, timestamp=0, **connection):
   return settings
 
 
-class FakeLease:
+class FakeLease(network.NetworkLease):
   """NetworkManager as the keeper sees it: one Wi-Fi device, saved profiles, and access points with ages in seconds."""
 
   def __init__(self, world):
-    self.world, self.router = world, None
+    super().__init__(lambda *_args, **_kwargs: None)
+    self.world = world
 
   def _wifi_devices(self):
     if self.world.failing:
@@ -36,7 +37,7 @@ class FakeLease:
     ssid, seen = world.access_points[path]
     return {"Ssid": ssid.encode(), "LastSeen": int(seen)}[name]
 
-  def _call(self, path, interface, member, signature=None, body=(), timeout=10.0):
+  def _call(self, path, interface, member, signature=None, body: tuple = (), timeout=10.0):
     world = self.world
     world.calls.append(member)
     if member == "RequestScan":
@@ -180,7 +181,18 @@ def test_closing_a_router_leaves_no_descriptor_behind():
 
 def test_keeps_home_wifi_only_while_parked_with_the_hotspot_down():
   steps, closed = [], []
-  keeper = type("Keeper", (), {"step": lambda self, now: steps.append(now), "close": lambda self: closed.append(True)})()
+
+  class Keeper(HomeWifiKeeper):
+    def __init__(self):
+      super().__init__(lambda *_args, **_kwargs: None)
+
+    def step(self, now):
+      steps.append(now)
+
+    def close(self):
+      closed.append(True)
+
+  keeper = Keeper()
   tend(keeper, 1.0, parked=lambda: False, hotspot_up=lambda: False)
   tend(keeper, 2.0, parked=lambda: True, hotspot_up=lambda: True)
   tend(keeper, 3.0, parked=lambda: True, hotspot_up=lambda: False)
