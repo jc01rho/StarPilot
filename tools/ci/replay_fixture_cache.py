@@ -30,7 +30,9 @@ B10_REPLAY_SEGMENT = '8ae32b57e2f9d13c|00000027--618a6de392--8'
 B10_SOURCE_COMMIT = '1a1a4934ce2b1449de365642cdf9dfb169729667'
 B10_INPUT_SHA256 = 'c66e1cec7ea83f88084163baefd65132e326c4dbfcf4e53286bebca392b7a793'
 B10_INPUT_BYTES = 10646860
-B10_LOG_SCHEMA_SHA256 = '71f205890d964efc56acf0eb9851424ca0fc9dfb459fc0e6fedf67536e578b1e'
+# Removing the four reviewed fork_log_additions yields the recording's original
+# log schema digest 71f205890d964efc56acf0eb9851424ca0fc9dfb459fc0e6fedf67536e578b1e.
+B10_LOG_SCHEMA_SHA256 = 'ac4651bbe692d9c7b24677745cb148ec0af6465f37dc3a6997e635551df60717'
 
 SOURCE_FILES = {
   'car.capnp': ('opendbc', OPENDBC_COMMIT, 'opendbc/car/car.capnp',
