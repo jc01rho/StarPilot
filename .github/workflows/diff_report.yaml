@@ -1,7 +1,9 @@
 name: diff report
 
 on:
-  pull_request_target:
+  # Switched from pull_request_target, which public repositories block by default since
+  # 2026-12-02. No pull request checkout happens here; only the artifact is downloaded.
+  pull_request:
     types: [opened, synchronize, reopened]
 
 jobs:
