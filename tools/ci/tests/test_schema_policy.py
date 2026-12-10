@@ -25,7 +25,7 @@ class SchemaPolicyTest(unittest.TestCase):
     path = 'openpilot/cereal/log.capnp'
     for original, replacement in ((b'naviData @154 :NaviData;', b'naviData @155 :NaviData;'),
                                   (b'    speedDown @11;', b'    speedDown @11;\n    unreviewedAlert @12;'),
-                                  (b'    ndaCameraWarn @105;\n', b'')):
+                                  (b'    ndaCameraWarn @107;\n', b'')):
       with self.subTest(replacement=replacement):
         schemas = self.schemas.copy()
         self.assertIn(original, schemas[path])
