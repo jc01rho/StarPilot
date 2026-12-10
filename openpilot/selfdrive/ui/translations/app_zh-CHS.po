@@ -23885,3 +23885,4 @@ msgstr "{}{} 份报告 · {}{} 已存储"
 #: openpilot/selfdrive/ui/widgets/prime.py
 msgid "✓ SUBSCRIBED"
 msgstr "✓ 已订阅"
+

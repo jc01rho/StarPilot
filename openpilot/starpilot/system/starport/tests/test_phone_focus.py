@@ -41,3 +41,4 @@ def test_standard_profile_keeps_old_focus_behavior():
   session._handle_focus(2, 0)
   session.handle(4, INPUT_EVENT, b"")
   assert session.sent == []
+
