@@ -9,11 +9,11 @@
     "opendbc_repo/opendbc/car/include/c++.capnp": "fb306076cd38c27af1aed20fac6395e9a46fbe5b5df6a248b5f1b6845a079c44",
     "opendbc_repo/opendbc/car/rlog.capnp": "76331a09f36764d08228ba1ed6c03419cc8cdfcc797db98c4d56fab52a6ac050"
   },
-  "log_sha256": "aa5d562b94a3452f067eb74299c7997716862b84e2276113786f80492f8f59f8",
+  "log_sha256": "eb2ba031eb77c0c66ab90455c496e3139701e21d764dc94dcf864fe26a33cb34",
   "fork_log_additions": [
     {
       "lines": [
-        "    ndaCameraWarn @105;"
+        "    ndaCameraWarn @107;"
       ]
     },
     {
@@ -248,7 +248,10 @@
   "reviewed_enum_additions": {
     "opendbc_repo/opendbc/car/car.capnp": {
       "enum": "SafetyModel",
-      "field": "teslaPreap @39;"
+      "fields": [
+        "teslaPreap @39;",
+        "leapmotor @40;"
+      ]
     }
   },
   "reviewed_payload_children": {

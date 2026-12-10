@@ -223,6 +223,8 @@ struct StarPilotCarState @0xf35cc4560bbf6ec2 {
   steeringLimitInfo @39 :StarPilotCarControl.SteeringLimitInfo;
   toyotaCruise @38 :ToyotaCruise;
   gmRegenGear @40 :Bool;
+  toyotaDashGap @41 :UInt8;  # 0 unavailable, 1 far, 2 medium, 3 close
+  toyotaRadarBrakeHold @42 :Bool;  # paired carState is in the brake-only Prius radar hold
 
   struct ToyotaCruise {
     version @0 :UInt16;
@@ -282,6 +284,7 @@ struct StarPilotLongitudinalPlan @0xda96579883444c35 {
   forceStopEpisodeMonoTime @6 :UInt64;
   departureAlertKind @7 :UInt8; # 0: none, 1: green-light advisory, 2: lead departing
   departureAlertMonoTime @8 :UInt64; # Original advisory model-source timestamp, ns
+  extraBoostMps2 @9 :Float32;
 }
 
 struct SlcState @0xa1680744031fdb2d {
@@ -480,6 +483,21 @@ struct SlcAction @0x9ccdc8676701b412 {
     sourceCarStateMonoTime @10 :UInt64;
     carParamsFingerprint @11 :Text;
     targetSpeedMps @12 :Float32;
+    stepUnits @13 :Int8; # Tesla scroll: +-1 display unit, or +-5 to the next multiple of five
+    sourceTeslaGesture @14 :TeslaGesture; # optional Tesla wheel-gesture provenance; never an action
+  }
+
+  struct TeslaGesture {
+    version @0 :UInt16;
+    workerSession @1 :Text;
+    sequence @2 :UInt64;
+    sourceCanBootTime @3 :UInt64;
+    sourceCanFrameIndex @4 :UInt16;
+    name @5 :Text;
+    fast @6 :Bool;
+    assignmentsHash @7 :Text;
+    vehicleHash @8 :Text;
+    driveStartMonoTime @9 :UInt64;
   }
 
   struct ConditionalManualAction {
@@ -512,6 +530,7 @@ struct SlcAction @0x9ccdc8676701b412 {
     forceCoastToggle @10;
     pulseGlideToggle @11;
     disengageRequest @12;
+    cruiseStep @13;
   }
 }
 

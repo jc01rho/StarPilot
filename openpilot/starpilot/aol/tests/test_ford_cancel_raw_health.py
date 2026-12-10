@@ -159,6 +159,22 @@ def test_repeated_cancel_does_not_refresh_original_source_or_native_deadlines():
   assert native.validUntilMonoTime == NOW+200_000_000
 
 
+@pytest.mark.parametrize('event_matches, expired', [(True, False), (False, False), (True, True)])
+def test_cancel_echo_uses_the_original_event_and_native_deadline(event_matches, expired):
+  cp, cs, feedback, sm, native, now = fixture()
+  assert not invoke(cp, cs, feedback, sm, now)
+  stamp = native.observedMonoTime + (201 if expired else 106) * 1_000_000
+  next_sample = sample(cp, stamp, 3, native, combined=False)
+  event_ns = sm.logMonoTime['onroadEvents']
+  next_sample.messages['onroadEvents'] = sm.messages['onroadEvents']
+  next_sample.logMonoTime['onroadEvents'] = event_ns
+  if event_matches:
+    change(next_sample, 'aolAxisState', lambda axis: setattr(axis, 'faultEventMonoTime', event_ns))
+  assert invoke(cp, cs, feedback, next_sample, stamp + 1_000_000) == (not event_matches or expired)
+  assert next_sample.logMonoTime['onroadEvents'] == event_ns
+  assert native.validUntilMonoTime == NOW + 200_000_000
+
+
 def test_fresh_native_receipts_allow_repeated_cancel_and_new_full_engagement():
   cp, cs, f, sm, native, now = fixture()
   assert not invoke(cp, cs, f, sm, now)
@@ -223,3 +239,40 @@ def test_real_ford_intent_owner_cancel_does_not_rearm_explicit_lateral_off():
   cs.buttonEvents = [{'type': 'lkas', 'pressed': True}]
   owner.update(cs, now_ns=now+8, fault_active=False)
   assert owner.allowed_latch and not owner.pause_lateral
+
+
+@pytest.mark.parametrize('fault', [None, 'no_press', 'native_denial', 'raw_fault', 'wrong_epoch', 'expired', 'disarmed'])
+def test_physical_ford_cancel_survives_raw_before_event_and_native_echo(fault):
+  cp, cs, feedback, _, native, _ = fixture()
+  cs.cruiseState.enabled = True
+  stamp = NOW + 10_000_000
+  cs.buttonEvents = [] if fault == 'no_press' else [{'type': 'cancel', 'pressed': True}]
+  pressed = sample(cp, stamp, 2, native, combined=True, event=False, raw_controls=True)
+  assert not invoke(cp, cs, feedback, pressed, stamp)
+  receipt = feedback.ford_cancel
+  assert bool(receipt) == (fault != 'no_press')
+  assert not invoke(cp, cs, feedback, pressed, stamp + 1_000_000)
+  assert feedback.ford_cancel == receipt
+
+  cs.cruiseState.enabled = False
+  cs.buttonEvents = []
+  later = NOW + (201_000_000 if fault == 'expired' else 40_000_000)
+  withdrawn = sample(cp, later, 3, native, combined=False, event=False, raw_controls=False)
+  if fault == 'native_denial':
+    wire(withdrawn, replace(native, lateralAllowed=False))
+  if fault == 'raw_fault':
+    change(withdrawn, 'pandaStates', lambda slots: setattr(slots[0], 'safetyRxChecksInvalid', True))
+  if fault == 'wrong_epoch':
+    change(withdrawn, 'aolAxisState', lambda axis: setattr(axis, 'intentIntegrityEpoch', 2))
+  latched = fault != 'disarmed'
+  assert (feedback._native_long_withdrawal_lateral_current(
+    withdrawn, cp, cs, withdrawn['aolAxisState'], later, latched=latched, producer='producer') is not None) == (fault is None)
+  if fault is None:
+    assert not invoke(cp, cs, feedback, withdrawn, later)
+    assert feedback.ford_cancel == receipt
+    ack = replace(native, observedMonoTime=later, validUntilMonoTime=later + 200_000_000,
+                  sourcePandaStatesMonoTime=later, requestedLongitudinal=False, longitudinalAllowed=False,
+                  pandaInventory=(replace(native.pandaInventory[0], controlsAllowed=False),))
+    joined = sample(cp, later + 5_000_000, 4, ack, combined=False, event=False, raw_controls=False)
+    assert not invoke(cp, cs, feedback, joined, later+5_000_000)
+    assert feedback.ford_cancel is None
