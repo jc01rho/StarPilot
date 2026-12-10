@@ -66,3 +66,4 @@ def test_summary_has_fingerprint_dates_and_app_version_but_no_key(tmp_path):
 
 def test_summary_without_certificate(tmp_path):
   assert identity.identity_summary(tmp_path) == {"installed": False}
+
