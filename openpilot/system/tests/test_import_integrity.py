@@ -6,7 +6,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[3]
 SOURCE = REPO / 'openpilot'
 MOVED_PACKAGES = ('cereal', 'common', 'selfdrive', 'system', 'starpilot')
-COMPILED_SUFFIXES = ('.py', '.pyi', '.pyx', '.so', '.pxd')
+COMPILED_SUFFIXES = ('.py', '.pyx', '.so', '.pxd')
 PROCESS_CONFIG = SOURCE / 'system' / 'manager' / 'process_config.py'
 PYTHON_PROCESS_CLASSES = ('PythonProcess', 'DaemonProcess', 'ModeldProcess', 'JetlinkProcess')
 
@@ -25,11 +25,13 @@ def _registered_modules() -> list[tuple[str, str]]:
   return found
 
 
-def _module_exists(dotted: str) -> bool:
+def _module_exists(dotted: str, type_only: bool = False) -> bool:
   target = REPO.joinpath(*dotted.split('.'))
   if target.is_dir():
     return True
-  return any(target.with_suffix(suffix).exists() for suffix in COMPILED_SUFFIXES) or bool(list(target.parent.glob(f'{target.name}.*.so')))
+  # A stub resolves only imports that never run, under `if TYPE_CHECKING:`.
+  suffixes = COMPILED_SUFFIXES + (('.pyi',) if type_only else ())
+  return any(target.with_suffix(suffix).exists() for suffix in suffixes) or bool(list(target.parent.glob(f'{target.name}.*.so')))
 
 
 def _catches_import_error(node: ast.Try) -> bool:
@@ -46,17 +48,21 @@ def _catches_import_error(node: ast.Try) -> bool:
 def _absolute_imports(path: Path):
   tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
   optional: set[int] = set()
+  type_only: set[int] = set()
   for node in ast.walk(tree):
     if isinstance(node, ast.Try) and _catches_import_error(node):
       optional.update(id(child) for stmt in node.body for child in ast.walk(stmt))
+    elif isinstance(node, ast.If) and isinstance(node.test, (ast.Name, ast.Attribute)) and \
+        getattr(node.test, 'id', getattr(node.test, 'attr', None)) == 'TYPE_CHECKING':
+      type_only.update(id(child) for stmt in node.body for child in ast.walk(stmt))
   for node in ast.walk(tree):
     if id(node) in optional:
       continue
     if isinstance(node, ast.Import):
       for alias in node.names:
-        yield node.lineno, alias.name
+        yield node.lineno, alias.name, id(node) in type_only
     elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-      yield node.lineno, node.module
+      yield node.lineno, node.module, id(node) in type_only
 
 
 def _python_files():
@@ -71,12 +77,12 @@ def _scan():
     except SyntaxError as e:
       unresolved.append(f'{path.relative_to(REPO)}: syntax error {e}')
       continue
-    for lineno, module in imports:
+    for lineno, module, type_only in imports:
       top = module.split('.')[0]
       where = f'{path.relative_to(REPO)}:{lineno}'
       if top in MOVED_PACKAGES:
         legacy.append(f'{where} imports {module} (use openpilot.{module})')
-      elif top == 'openpilot' and not _module_exists(module):
+      elif top == 'openpilot' and not _module_exists(module, type_only):
         unresolved.append(f'{where} imports missing module {module}')
   return legacy, unresolved
 
