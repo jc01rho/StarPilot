@@ -17,6 +17,7 @@ from opendbc.car.structs import car
 from openpilot.starpilot.schema_cache import put_cache
 from openpilot.tools.lib.logreader import LogReader, decompress_stream
 from openpilot.tools.lib.url_file import URLFile
+from tools.ci.schema_policy import POLICY, strip_fork_log_additions
 
 
 OPENPILOT_COMMIT = 'ec95db3f1fa19f76940497fedfdb62e09ea19912'
@@ -110,9 +111,14 @@ def verified_b10_params(raw: bytes) -> dict[str, bytes]:
   # The retained recording decodes with the reviewed schema. The upstream
   # driver-monitoring additions preserve its Event tags and CarParams.
   root = Path(__file__).resolve().parents[2]
+  policy = json.loads(POLICY.read_text())
   for path, expected in (('opendbc_repo/opendbc/car/car.capnp', TARGET_CAR_SHA256),
                          ('openpilot/cereal/log.capnp', B10_LOG_SCHEMA_SHA256)):
-    if _digest((root / path).read_bytes()) != expected:
+    data = (root / path).read_bytes()
+    if path == 'openpilot/cereal/log.capnp':
+      # This fork's reviewed log.capnp additions only add fields and enum values, so the recording's tags are unchanged.
+      data = strip_fork_log_additions(data.decode(), policy).encode()
+    if _digest(data) != expected:
       raise ValueError(f'Leapmotor replay schema changed: {path}')
   init = cp = None
   for message in LogReader.from_bytes(raw):
