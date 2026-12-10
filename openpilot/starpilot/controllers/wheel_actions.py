@@ -10,12 +10,14 @@ from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.conditional_mode.ui_action import fresh_service
 
 
+SCREEN_OFF_ACTION = 15
 ACTIONS = {
   "Off": 0, "Cycle personality": 1, "Force coast": 2, "Pause steering": 3, "Pause longitudinal": 4,
   "Experimental override": 5, "Traffic mode": 6, "Switchback Mode": 7, "Bookmark": 8,
   "Toggle AOL": 9, "Adopt speed limit": 10, "Quick Select 1": 11, "Quick Select 2": 12,
-  "Quick Select 3": 13, "Pulse and glide": 14,
+  "Quick Select 3": 13, "Pulse and glide": 14, "Toggle Screen Off": SCREEN_OFF_ACTION,
 }
+ACTION_VALUES = frozenset(str(value).encode() for value in ACTIONS.values())
 KEYS = ("LKASButtonControl", "MainCruiseButtonControl", "DistanceButtonControl", "LongDistanceButtonControl",
         "VeryLongDistanceButtonControl", "CancelButtonControl", "LongCancelButtonControl", "VeryLongCancelButtonControl",
         "ModeButtonControl", "LongModeButtonControl", "VeryLongModeButtonControl", "StarButtonControl",
@@ -23,7 +25,7 @@ KEYS = ("LKASButtonControl", "MainCruiseButtonControl", "DistanceButtonControl",
 PADDLE_KEY = "LeftPaddleButtonControl"
 LIFETIME_NS = 250_000_000
 SESSION = re.compile(r"[0-9a-f]{32}\Z")
-DELIVERED_ACTIONS = frozenset((1, 2, 5, 6, 7, 8, 10, 11, 12, 13, 14))
+DELIVERED_ACTIONS = frozenset((1, 2, 5, 6, 7, 8, 10, 11, 12, 13, 14, SCREEN_OFF_ACTION))
 DEFAULTS = {"DistanceButtonControl": 1, "LongDistanceButtonControl": 5, "VeryLongDistanceButtonControl": 6}
 BUTTON_KEYS = {
   Button.LKAS: (KEYS[0],), Button.DISTANCE: KEYS[2:5], Button.MODE: KEYS[8:11], Button.CUSTOM: KEYS[11:14],
@@ -45,7 +47,7 @@ def button_reported(cp, key):
   brand = cp.brand
   if key not in KEYS[:8]:
     return True  # Physical media rows have their separate receiver contract.
-  if brand in ('body', 'byd', 'mg', 'mock', 'psa', 'rivian', 'subaru'):
+  if brand in ('body', 'byd', 'leapmotor', 'mg', 'mock', 'psa', 'rivian', 'subaru'):
     return False
   if brand == 'toyota':
     from opendbc.car.toyota import legacy_advert_filter, camera_2aa_filter
@@ -93,6 +95,14 @@ def button_reported(cp, key):
   return True
 
 
+FACTORY_CRUISE_KEYS = (KEYS[1], *KEYS[5:8])
+
+
+def factory_button_adopt_allowed(cp, key):
+  from opendbc.car.hyundai.canfd_stock_aol import stock_slc_selected
+  return key not in FACTORY_CRUISE_KEYS or not stock_slc_selected(cp)
+
+
 def paddle_bookmark_available(params, cp):
   # An invalid pause setting never authorizes a second paddle action.
   if not button_reported(cp, PADDLE_KEY):
@@ -119,7 +129,7 @@ def capture(params):
   result = {}
   for key in KEYS:
     raw, readable = read_saved(params, key, 8)
-    if not readable or raw is not None and raw not in tuple(str(value).encode() for value in range(15)):
+    if not readable or raw is not None and raw not in ACTION_VALUES:
       return None
     result[key] = int(raw) if raw is not None else DEFAULTS.get(key, 0)
   return result
@@ -253,7 +263,8 @@ class WheelPublisher:
         self.paddle_held = self.paddle_armed = False
     commands = [(key, mapping[key]) for key, _ in gestures if key is not None and key not in blocked_keys and
                 key not in self.axis_keys and button_reported(cp, key) and mapping[key] in DELIVERED_ACTIONS and
-                (key != "MainCruiseButtonControl" or mapping[key] == 10)]
+                (key != KEYS[1] or mapping[key] == 10) and
+                (mapping[key] != 10 or factory_button_adopt_allowed(cp, key))]
     commands.extend(paddle_commands)
     if commands and not audit:
       current = capture(params)
@@ -330,7 +341,8 @@ class WheelConsumer:
       if action == 0:
         if key:
           return None
-      elif key not in KEYS or action not in DELIVERED_ACTIONS or not button_reported(cp, key):
+      elif (key not in KEYS or action not in DELIVERED_ACTIONS or not button_reported(cp, key) or
+            action == 10 and not factory_button_adopt_allowed(cp, key)):
         return None
       elif key == PADDLE_KEY and (action != 8 or not paddle_bookmark_available(params, cp)):
         return None

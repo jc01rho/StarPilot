@@ -412,3 +412,241 @@ def test_recovered_native_grant_does_not_override_independent_vetoes(fault):
     native_change(sm, native, requestedLongitudinal=True)
   assert observe(case, stamp + 10_000_000)
   assert not output(state, native).lateral_active
+
+
+@pytest.mark.parametrize('withdrawn', [False, True])
+@pytest.mark.parametrize('veto', ['', 'cancel', 'hard', 'soft', 'above_minimum', 'pcm_on', 'other_honda'])
+def test_fit_turn_eps_with_factory_cruise_speed_event_preserves_only_armed_lateral(withdrawn, veto):
+  from opendbc.car.honda.tests.test_stock_aol import final_cp
+  from opendbc.car.honda.values import CAR
+  from openpilot.starpilot.aol.transport_pause import TransportPauseFeedback
+  from openpilot.starpilot.tests.test_ford_reverse_intent import sample
+
+  cp = final_cp(CAR.HONDA_CIVIC_BOSCH if veto == 'other_honda' else CAR.HONDA_FIT)
+  cp.alternativeExperience = 32
+  state = structs.CarState(canValid=True, gearShifter='drive', vEgo=4.0, rightBlinker=True)
+  state.cruiseState.available = True
+  feedback = TransportPauseFeedback(cp)
+  initial, _ = sample(cp, NOW, NOW, 1)
+  events = initial.messages['onroadEvents'].as_builder()
+  events.onroadEvents = [{'name': 'steerOverride', 'overrideLateral': True},
+                         {'name': 'speedTooLow', 'userDisable': True},
+                         {'name': 'belowEngageSpeed', 'noEntry': True}]
+  initial.messages['onroadEvents'] = events.as_reader()
+  assert not feedback.observe(initial, cp, state, NOW, latched=True, intent_producer_session=PRODUCER)
+  assert feedback.lateral_only_baseline
+  lease = feedback.lateral_source_ns, feedback.lateral_native_ns
+
+  stamp = NOW + 10_000_000
+  state.steeringPressed = state.steerFaultTemporary = True
+  state.cruiseState.enabled = veto == 'pcm_on'
+  state.vEgo = 15.0 if veto == 'above_minimum' else state.vEgo
+  sm, native = eps_sample(cp, stamp, withdrawn=withdrawn)
+  events = sm.messages['onroadEvents'].as_builder()
+  events.onroadEvents = [*(e.to_dict() for e in initial['onroadEvents'])]
+  if veto in ('hard', 'soft'):
+    setattr(events.onroadEvents[1], 'immediateDisable' if veto == 'hard' else 'softDisable', True)
+  if veto == 'cancel':
+    events.onroadEvents = [*(e.to_dict() for e in events.onroadEvents), {'name': 'buttonCancel', 'userDisable': True}]
+    state.buttonEvents = [structs.CarState.ButtonEvent(type='cancel', pressed=True)]
+  sm.messages['onroadEvents'] = events.as_reader()
+
+  assert feedback.observe(sm, cp, state, stamp, latched=True, intent_producer_session=PRODUCER) == bool(veto)
+  assert not output(state, native).lateral_active and not output(state, native).longitudinal_active
+  if not veto:
+    assert lease == (feedback.lateral_source_ns, feedback.lateral_native_ns)
+    if withdrawn:
+      state.steerFaultTemporary = state.steeringPressed = False
+      assert not feedback.observe(sm, cp, state, stamp + 10_000_000, latched=True, intent_producer_session=PRODUCER)
+      assert not output(state, native).lateral_active
+      assert lease == (feedback.lateral_source_ns, feedback.lateral_native_ns)
+
+
+@pytest.mark.parametrize('veto', ['', 'expired_eps', 'native_fault', 'cancel', 'other_honda'])
+def test_fit_native_denial_arriving_after_eps_clears_keeps_armed_intent(veto):
+  from opendbc.car.honda.tests.test_stock_aol import final_cp
+  from opendbc.car.honda.values import CAR
+  from openpilot.starpilot.aol.transport_pause import TransportPauseFeedback
+  from openpilot.starpilot.tests.test_ford_reverse_intent import sample
+
+  cp = final_cp(CAR.HONDA_CIVIC_BOSCH if veto == 'other_honda' else CAR.HONDA_FIT)
+  cp.alternativeExperience = 32
+  state = structs.CarState(canValid=True, gearShifter='drive', vEgo=4.)
+  state.cruiseState.available = True
+  feedback = TransportPauseFeedback(cp)
+  initial, _ = sample(cp, NOW, NOW, 1)
+  events = initial.messages['onroadEvents'].as_builder()
+  events.onroadEvents = [{'name': 'steerOverride', 'overrideLateral': True},
+                         {'name': 'speedTooLow', 'userDisable': veto != 'other_honda'}]
+  initial.messages['onroadEvents'] = events.as_reader()
+  assert not feedback.observe(initial, cp, state, NOW, latched=True, intent_producer_session=PRODUCER)
+
+  stamp = NOW + 10_000_000
+  state.steeringPressed = state.steerFaultTemporary = True
+  received, native = sample(cp, NOW, stamp, 1, allowed=False)
+  received.messages['onroadEvents'] = initial.messages['onroadEvents']
+  assert not feedback.observe(received, cp, state, stamp, latched=True, intent_producer_session=PRODUCER)
+  assert not output(state, native).lateral_active
+  original = feedback.honda_eps_source_ns
+
+  state.steerFaultTemporary = False
+  now = stamp + (201_000_000 if veto == 'expired_eps' else 10_000_000)
+  cleared, native = sample(cp, stamp, now, 2, active=False, allowed=False)
+  cleared.messages['onroadEvents'] = initial.messages['onroadEvents']
+  if veto == 'expired_eps':
+    change(cleared, 'aolAxisState', lambda a: setattr(a, 'validUntilMonoTime', now + 10_000_000))
+  elif veto == 'native_fault':
+    native = native_change(cleared, native, pandaInventory=(replace(native.pandaInventory[0], faults=1),))
+  elif veto == 'cancel':
+    state.buttonEvents = [structs.CarState.ButtonEvent(type='cancel', pressed=True)]
+  assert feedback.observe(cleared, cp, state, now, latched=True, intent_producer_session=PRODUCER) == bool(veto)
+  assert feedback.honda_eps_source_ns == original
+  assert getattr(feedback, 'honda_eps_retained_native_ns', 0) == (0 if veto else native.observedMonoTime)
+  assert not output(state, native).lateral_active and not output(state, native).longitudinal_active
+
+
+@pytest.mark.parametrize('veto', ['', 'permanent', 'native_fault', 'cancel'])
+def test_fit_eps_intent_with_newer_axis_and_delayed_event(veto):
+  from opendbc.car.honda.tests.test_stock_aol import final_cp
+  from opendbc.car.honda.values import CAR
+  from openpilot.starpilot.aol.transport_pause import TransportPauseFeedback
+  from openpilot.starpilot.tests.test_ford_reverse_intent import sample
+
+  cp = final_cp(CAR.HONDA_FIT)
+  cp.alternativeExperience = 32
+  state = structs.CarState(canValid=True, gearShifter='drive', vEgo=4.0)
+  state.cruiseState.available = True
+  feedback = TransportPauseFeedback(cp)
+
+  def low_speed(sm):
+    events = sm.messages['onroadEvents'].as_builder()
+    events.onroadEvents = [{'name': 'speedTooLow', 'userDisable': True}]
+    sm.messages['onroadEvents'] = events.as_reader()
+
+  for sequence, stamp in enumerate((NOW, NOW + 8_000_000), start=1):
+    start, _ = sample(cp, stamp, stamp, sequence)
+    low_speed(start)
+    assert not feedback.observe(start, cp, state, stamp, latched=True, intent_producer_session=PRODUCER)
+
+  stamp = NOW + 45_000_000
+  axis, native = sample(cp, stamp - 10_000_000, stamp, 3, event_stamp=NOW + 30_000_000)
+  low_speed(axis)
+  change(axis, 'aolAxisState', lambda a: setattr(a, 'faultEventMonoTime', NOW + 35_000_000))
+  state.steerFaultTemporary = state.steeringPressed = True
+  if veto == 'permanent':
+    state.steerFaultPermanent = True
+  elif veto == 'cancel':
+    state.buttonEvents = [structs.CarState.ButtonEvent(type='cancel', pressed=True)]
+  elif veto == 'native_fault':
+    native_change(axis, native, pandaInventory=(replace(native.pandaInventory[0], faults=1),))
+  assert feedback.observe(axis, cp, state, stamp, latched=True, intent_producer_session=PRODUCER) == bool(veto)
+  assert not output(state, native).lateral_active
+
+
+@pytest.mark.parametrize('veto', [None, 'cancel', 'permanent', 'independent_fault'])
+def test_stock_civic_clear_precedes_first_host_withdrawal(veto):
+  from opendbc.car.honda.tests.test_stock_aol import final_cp
+  from opendbc.car.honda.values import CAR
+  from openpilot.starpilot.aol.transport_pause import TransportPauseFeedback
+  from openpilot.starpilot.tests.test_ford_reverse_intent import sample
+
+  cp = final_cp(CAR.HONDA_CIVIC_2022)
+  cp.alternativeExperience = 32
+  state = structs.CarState(canValid=True, gearShifter='drive', vEgo=17., gasPressed=True, steeringPressed=True)
+  state.cruiseState.available = True
+  feedback = TransportPauseFeedback(cp)
+
+  def stock_events(peers):
+    events = peers.messages['onroadEvents'].as_builder()
+    events.onroadEvents = [
+      {'name': 'gasPressedOverride', 'overrideLongitudinal': True},
+      {'name': 'steerOverride', 'overrideLateral': True},
+      {'name': 'cruiseDisabled', 'userDisable': True},
+    ]
+    peers.messages['onroadEvents'] = events.as_reader()
+    return peers
+
+  sm, _ = sample(cp, NOW, NOW, 1)
+  assert not feedback.observe(stock_events(sm), cp, state, NOW, latched=True, intent_producer_session=PRODUCER)
+  pulse_ns = NOW + 10_000_000
+  state.steerFaultTemporary = True
+  denied, native = sample(cp, NOW, pulse_ns, 1, allowed=False)
+  assert not feedback.observe(stock_events(denied), cp, state, pulse_ns, latched=True, intent_producer_session=PRODUCER)
+  source = feedback.honda_eps_source_ns
+  assert source == NOW
+
+  clear_ns = NOW + 20_000_000
+  state.steerFaultTemporary = False
+  withdrawn, native = sample(cp, pulse_ns, clear_ns, 2, active=False, allowed=False)
+  stock_events(withdrawn)
+  if veto == 'cancel':
+    state.buttonEvents = [structs.CarState.ButtonEvent(type='cancel', pressed=True)]
+  elif veto == 'permanent':
+    state.steerFaultPermanent = True
+  elif veto == 'independent_fault':
+    change(withdrawn, 'onroadEvents', lambda events: setattr(events[2], 'immediateDisable', True))
+
+  assert feedback.observe(withdrawn, cp, state, clear_ns, latched=True, intent_producer_session=PRODUCER) == (veto is not None)
+  assert feedback.honda_eps_source_ns == source
+  assert not output(state, native).lateral_active
+
+
+@pytest.mark.parametrize('veto', [None, 'brake_released', 'native_denial', 'cancel', 'stale_intent', 'critical_event'])
+def test_stopped_stock_civic_can_use_fresh_lateral_source_after_prior_axis_expires(veto):
+  from opendbc.car.honda.tests.test_stock_aol import final_cp
+  from openpilot.selfdrive.selfdrived.events import Events, EventName
+  from openpilot.selfdrive.selfdrived.selfdrived import SelfdriveD
+  from openpilot.selfdrive.selfdrived.state import StateMachine
+  from openpilot.starpilot.aol.intent import AolSettings
+  from openpilot.starpilot.aol.intent_companion import IntentCompanion
+  from openpilot.starpilot.aol.runtime import AxisDecision
+  from openpilot.starpilot.aol.wire import IntentState
+  from openpilot.starpilot.car.events import event_rules
+  from openpilot.starpilot.tests.test_ford_reverse_intent import SESSION, sample
+  from opendbc.car.honda.values import CAR
+
+  cp = final_cp(CAR.HONDA_CIVIC_2022)
+  cp.alternativeExperience = 32
+  now = NOW + 32_000_000
+  source = now - 7_000_000
+  sm, _ = sample(cp, source, NOW, 2)
+  sd = SelfdriveD.__new__(SelfdriveD)
+  sd.CP = cp
+  sd.sm = sm
+  sd.aol_session_id = SESSION
+  sd.aol_settings = AolSettings(True, 0., 9, 0, (0, 0, 0), (0, 0, 0))
+  sd.aol_axis_decision = AxisDecision(desired_lateral=True, lateral_active=True, native_acknowledged=True)
+  sd.aol_car_state_log_ns = source
+  sd.conditional_car_state_valid = True
+  intent_source = source - 1 if veto == 'stale_intent' else source
+  sd.aol_last_intent = IntentState(PRODUCER, 2, intent_source, intent_source, intent_source + 200_000_000,
+                                   True, False, False, True, True)
+  sd.aol_intent_companion = IntentCompanion(None)
+  sd.aol_intent_companion.integrity_epoch = 1
+  sd.aol_published_input_proof = (SESSION, NOW - 5_000_000, NOW, NOW + 30_000_000, PRODUCER, 1, True, False, True, False)
+  sd.aol_published_input_native = sample(cp, NOW, NOW, 1)[1]
+  sd.aol_authority_lost = sd.enabled = sd.active = False
+  sd.aol_fault_reason = 'none'
+  sd.aol_replay = sd.axis_transport_required = sd.initialized = True
+  sd.state_machine = StateMachine()
+  sd.events = Events(event_rules(cp))
+  sd.events.add(EventName.preEnableStandstill)
+  sd.events.add(EventName.speedTooLow)
+  if veto == 'critical_event':
+    sd.events.add(EventName.accFaulted)
+  sd.CS_prev = structs.CarState(canValid=True, standstill=True, brakePressed=True, gearShifter='drive')
+  sd.CS_prev.cruiseState.available = True
+  state = sd.CS_prev.as_reader().as_builder()
+  if veto == 'native_denial':
+    native = sample(cp, source, NOW, 2)[1]
+    native_change(sm, native, lateralAllowed=False)
+  if veto == 'brake_released':
+    state.brakePressed = False
+  if veto == 'cancel':
+    state.buttonEvents = [structs.CarState.ButtonEvent(type='cancel', pressed=True)]
+  sd.car_state_samples = ((state, True),)
+
+  assert sd._expire_axis_continuity(state, now) == (veto is not None)
+  assert sd.aol_axis_decision.lateral_active == (veto is None)
+  assert not sd.aol_axis_decision.longitudinal_active
+  assert sd.aol_published_input_proof[3] == NOW + 30_000_000

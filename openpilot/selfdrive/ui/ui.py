@@ -29,6 +29,7 @@ def update_frame(preview=None, controllers=None, star=None, game_mode=None, arab
     star._poll_projection_bookmark(time.monotonic_ns())
     star._poll_projection_slc(time.monotonic_ns())
     poll_screen_off_wheel(star, device.awake, time.monotonic_ns())
+    star._poll_detector()
   if game_mode is not None:
     game_mode()
   if controllers is not None:
@@ -72,7 +73,10 @@ def main():
                                           borrowed_messages=True, evidence_wait_ms=0)
     controllers = None if ui_state.replay_clock is not None else ControllerRuntime(ui_state.params, actions=layout.star._favorite_actions,
                                     favorites=layout.star.favorites_owner.snapshot,
-                                    invoke_favorite=layout.star.favorites_owner.invoke, authority=controller_authority, input_capture=game_input)
+                                    invoke_favorite=layout.star.favorites_owner.invoke, authority=controller_authority, input_capture=game_input,
+                                    vehicle=lambda: ui_state.CP, messages=lambda: ui_state.sm,
+                                    speed_actions=getattr(layout.star, '_comma_speed_actions', None),
+                                    keyed_actions=getattr(layout.star, '_favorite_render_actions', None))
     preview = None if ui_state.replay_clock is not None else LayoutPreviewRuntime(ui_state.params, (Profile.LARGE if BIG_UI else Profile.COMPACT).value,
                                    offroad_hint=ui_state.is_offroad, authority=preview_authority)
   else:
@@ -81,11 +85,17 @@ def main():
     preview = None
     controllers = None
 
-  pm = messaging.PubMaster(['uiDebug'])
+  # Desktop replay profiles can share a single message namespace.
+  pm = messaging.PubMaster(['uiDebug']) if ui_state.replay_clock is None else None
   star = layout.star if star_ui else None
+  device.defer_ignition_wake = star_ui and not BIG_UI
+  close_layout = getattr(layout, "close", None)
   try:
-    poll_arabesque = layout.poll_arabesque if BIG_UI else None
-    for should_render, frame_time, cpu_time in gui_app.render(before_frame=lambda: update_frame(preview, controllers, star, poll_game_mode, poll_arabesque)):
+    poll_arabesque = getattr(layout, "poll_arabesque", None) if BIG_UI else None
+    for should_render, frame_time, cpu_time in gui_app.render(
+      before_frame=lambda: update_frame(preview, controllers, star, poll_game_mode, poll_arabesque),
+      after_present=device.finish_display_wake if device.defer_ignition_wake else None,
+    ):
       if should_render:
         if camera_core_ui and not main_thread_configured:
           # Display work stays below real-time driving and audio playback.
@@ -101,10 +111,11 @@ def main():
           except OSError:
             pass
 
-        msg = messaging.new_message('uiDebug')
-        msg.uiDebug.cpuTimeMillis = cpu_time * 1000
-        msg.uiDebug.frameTimeMillis = frame_time * 1000
-        pm.send('uiDebug', msg)
+        if pm is not None:
+          msg = messaging.new_message('uiDebug')
+          msg.uiDebug.cpuTimeMillis = cpu_time * 1000
+          msg.uiDebug.frameTimeMillis = frame_time * 1000
+          pm.send('uiDebug', msg)
   finally:
     if star_ui:
       try:
@@ -115,9 +126,10 @@ def main():
           if controllers is not None:
             controllers.close()
         finally:
-          layout.close()
-    elif BIG_UI:
-      layout.close()
+          if close_layout is not None:
+            close_layout()
+    elif BIG_UI and close_layout is not None:
+      close_layout()
 
 
 if __name__ == "__main__":

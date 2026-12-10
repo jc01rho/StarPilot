@@ -109,7 +109,7 @@ class AlertItem(Widget):
       return title, body
     else:
       # No sentence boundary found, return full text as title
-      return "", text
+      return text.strip(), ""
 
   def _update_content(self):
     """Update text and calculate height."""
@@ -303,9 +303,10 @@ class MiciOffroadAlerts(Scroller):
           parts = new_desc.split(" / ")
           if len(parts) > 3:
             version, date = parts[0], parts[3]
-            version_string = f"\nopenpilot {version}, {date}\n"
+            if version:
+              version_string = f"\nStarPilot {version}, {date}"
 
-        update_alert_data.text = f"Update available {version_string}. Click to update. Read the release notes at blog.comma.ai."
+        update_alert_data.text = f"Update available{version_string}\nClick to update."
         update_alert_data.visible = True
         active_count += 1
       else:
@@ -355,6 +356,7 @@ class MiciOffroadAlerts(Scroller):
   def _render(self, rect: rl.Rectangle):
     """Render the alerts scroller or empty state."""
     if self.active_alerts() == 0:
+      self._scroller.scroll_panel.set_offset(0.0)
       self._empty_label.render(rect)
     else:
       self._scroller.render(rect)
