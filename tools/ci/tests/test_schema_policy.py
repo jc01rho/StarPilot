@@ -1,12 +1,13 @@
 """Compatibility regressions the reserved-event policy must catch in CI."""
 
 import copy
+import hashlib
 import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from tools.ci.schema_policy import read_inputs, validate
+from tools.ci.schema_policy import read_inputs, strip_fork_log_additions, validate
 
 
 class SchemaPolicyTest(unittest.TestCase):
@@ -31,6 +32,11 @@ class SchemaPolicyTest(unittest.TestCase):
         self.assertIn(original, schemas[path])
         schemas[path] = schemas[path].replace(original, replacement)
         self.assertTrue(validate(schemas, self.policy, self.sync))
+
+  def test_stripping_fork_log_additions_matches_the_pinned_replay_schema(self):
+    from tools.ci.replay_fixture_cache import B10_LOG_SCHEMA_SHA256
+    log = self.schemas['openpilot/cereal/log.capnp'].decode()
+    self.assertEqual(hashlib.sha256(strip_fork_log_additions(log, self.policy).encode()).hexdigest(), B10_LOG_SCHEMA_SHA256)
 
   def test_other_opendbc_schemas_are_pinned(self):
     for name in ('opendbc_repo/opendbc/car/rlog.capnp', 'opendbc_repo/opendbc/car/include/c++.capnp'):

@@ -6,7 +6,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[3]
 SOURCE = REPO / 'openpilot'
 MOVED_PACKAGES = ('cereal', 'common', 'selfdrive', 'system', 'starpilot')
-COMPILED_SUFFIXES = ('.py', '.pyx', '.so', '.pxd')
+COMPILED_SUFFIXES = ('.py', '.pyi', '.pyx', '.so', '.pxd')
 PROCESS_CONFIG = SOURCE / 'system' / 'manager' / 'process_config.py'
 PYTHON_PROCESS_CLASSES = ('PythonProcess', 'DaemonProcess', 'ModeldProcess', 'JetlinkProcess')
 

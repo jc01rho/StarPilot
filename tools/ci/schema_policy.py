@@ -330,14 +330,24 @@ def validate(schemas, policy, sync):
   # each must appear exactly once and is removed before the upstream hash check,
   # so any other log.capnp drift still fails.
   for addition in policy.get('fork_log_additions', []):
-    text = '\n'.join(addition['lines']) + '\n'
-    if log.count(text) != 1:
+    if log.count('\n'.join(addition['lines']) + '\n') != 1:
       errors.append(f'log.capnp: reviewed fork addition is missing or ambiguous: {addition["lines"][0]}')
-    else:
-      log = log.replace(text, '')
+  log = strip_fork_log_additions(log, policy)
   if sha256(log.encode()) != policy['log_sha256']:
     errors.append('log.capnp: changes outside the permitted reserved-event aliases')
   return errors
+
+
+def strip_fork_log_additions(log, policy):
+  """Remove each reviewed fork_log_additions block that appears exactly once in log.capnp.
+
+  With no other edits, the result is byte-identical to the upstream log.capnp.
+  """
+  for addition in policy.get('fork_log_additions', []):
+    text = '\n'.join(addition['lines']) + '\n'
+    if log.count(text) == 1:
+      log = log.replace(text, '')
+  return log
 
 
 def read_inputs(root=ROOT):
